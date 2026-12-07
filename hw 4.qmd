@@ -1,0 +1,219 @@
+---
+title: "Hw 4"
+subtitle: "Stat 184"
+author: "Jack Gibson III"
+date: "Dec. 6, 2026"
+date-modified: now
+
+format:
+  html:
+    embed-resources: true
+    toc: true
+    link-external-newwindow: true
+
+execute:
+  echo: true
+  warning: false
+
+---
+
+
+```{r}
+
+#| label: setup
+library(caret)
+library(rpart)
+library(rpart.plot)
+library(randomForest)
+```
+
+# Question 1: Decision tree
+
+## (a)
+
+```{r}
+
+flowers <- datasets::iris
+head(flowers)
+dim(flowers)
+table(flowers$Species)
+
+```
+
+
+## (b)
+
+```{r}
+
+set.seed(1400)
+train_rows <- createDataPartition(
+  flowers$Species, p = 0.80, list = FALSE
+)
+train_data <- flowers[train_rows, ]
+test_data <- flowers[-train_rows, ]
+data.frame(training_rows = nrow(train_data),
+           test_rows = nrow(test_data))
+table(train_data$Species)
+table(test_data$Species)
+
+```
+
+
+## (c)
+
+```{r}
+
+control <- trainControl(method = "none")
+
+set.seed(1401)
+tree_fit <- train(
+  Species ~ ., data = train_data,
+  method = "rpart",
+  trControl = control,
+  tuneGrid = data.frame(cp = 0.01)
+)
+
+tree_fit
+
+rpart.plot(tree_fit$finalModel, extra = 0)
+
+```
+
+## (d)
+
+```{r}
+
+tree_pred <- predict(tree_fit, newdata = test_data)
+tree_results <- data.frame(
+  observed = test_data$Species,
+  predicted = tree_pred
+)
+
+head(tree_results)
+length(tree_pred)
+
+```
+## (e)
+
+```{r}
+
+tree_cm <- confusionMatrix(
+  data = tree_pred,
+  reference = test_data$Species
+)
+
+tree_cm$table
+
+```
+
+
+## (f)
+
+The first split in the tree uses Petal.Length with a cutoff of 2.4 centimeters. Any flower with a petal length under 2.4 centimeters follows the left branch and lands in a terminal node where the predicted species is setosa.
+
+# Question 2: Random forest
+
+## (a)
+
+```{r}
+
+set.seed(1402)
+
+forest_25 <- train(
+  Species ~ ., data = train_data, method = "rf",
+  trControl = control, tuneGrid = data.frame(mtry = 2),
+  ntree = 25, importance = TRUE
+)
+
+set.seed(1402)
+forest_100 <- train(
+  Species ~ ., data = train_data, method = "rf",
+  trControl = control, tuneGrid = data.frame(mtry = 2),
+  ntree = 100, importance = TRUE
+)
+
+set.seed(1402)
+forest_500 <- train(
+  Species ~ ., data = train_data, method = "rf",
+  trControl = control, tuneGrid = data.frame(mtry = 2),
+  ntree = 500, importance = TRUE
+)
+
+forest_500
+
+```
+
+## (b)
+
+```{r}
+
+forest_comparison <- data.frame(
+  trees = c(25, 100, 500),
+  oob_error = c(
+    forest_25$finalModel$err.rate[25, "OOB"],
+    forest_100$finalModel$err.rate[100, "OOB"],
+    forest_500$finalModel$err.rate[500, "OOB"]
+  )
+)
+
+ggplot(forest_comparison, aes(trees, oob_error)) +
+  geom_line() + geom_point(size = 3) +
+  scale_x_continuous(breaks = c(25, 100, 500)) +
+  scale_y_continuous(limits = c(0, NA)) +
+  labs(x = "Number of trees", y = "OOB error (proportion)",
+       title = "Three random forests: same data and mtry") +
+  theme_bw()
+
+```
+
+## (c)
+
+All three forests land on the same OOB error of 0.05, so is a tie for the lowest. The error does not drop as more trees are added. It stays completely flat for the entire graph.
+
+## (d)
+
+```{r}
+oob_curve <- data.frame(
+  trees = 1:500,
+  oob_error = forest_500$finalModel$err.rate[, "OOB"]
+)
+
+ggplot(oob_curve, aes(trees, oob_error)) +
+  geom_line() +
+  scale_y_continuous(limits = c(0, NA)) +
+  labs(x = "Number of trees used so far",
+       y = "OOB error (proportion)",
+       title = "OOB error as the 500-tree forest grows") +
+  theme_bw()
+
+```
+
+During the first 100 trees, the OOB error jumps around between roughly 0.045 and 0.065 as the forest is still small. Past about 80 trees, the curve flattens out at 0.05 and stays there throughout the rest of the graph. Therefore, it does settle into a stable range.
+
+## (e)
+
+```{r}
+
+forest_importance <- varImp(forest_500)
+plot(forest_importance)
+
+```
+
+Petal.Width has largest importance scores of the three species, followed by Petal.Length.  
+
+## (f)
+
+```{r}
+
+forest_pred <- predict(forest_500, newdata = test_data)
+length(forest_pred)
+forest_cm <- confusionMatrix(
+  data = forest_pred, reference = test_data$Species
+)
+
+forest_cm$table
+
+```
+
+
+
