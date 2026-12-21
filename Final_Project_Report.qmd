@@ -1,0 +1,158 @@
+---
+title: "Air Pollution and Adult Asthma Prevalence"
+author: "Jack Gibson 938516360"
+format:
+  pdf:
+    toc: false
+    number-sections: false
+execute:
+  echo: false
+  message: false
+  warning: false
+---
+
+
+```{r}
+#| include: false
+source("Final_Project_Code.R")
+f <- function(x, d = 2) formatC(x, digits = d, format = "f")
+cf <- coef(summary(fit))
+ci <- confint(fit)[2, ]
+r2 <- summary(fit)$r.squared
+rmse <- sqrt(mean(states$residual^2))
+r <- cor(states$pm25, states$asthma)
+hi <- which.max(states$cook)
+sensitivity <- coef(summary(lm(asthma ~ pm25, data = states[-hi, ])))
+lo_pm <- states[which.min(states$pm25), ]
+hi_pm <- states[which.max(states$pm25), ]
+lo_a <- states[which.min(states$asthma), ]
+hi_a <- states[which.max(states$asthma), ]
+```
+
+## Research question and data
+
+Question: Across the 50 U.S. states in 2022, did states with higher average fine particulate air pollution have higher adult asthma prevalence?
+
+Air pollution is an important environmental concern because it can affect the air people breathe and their overall respiratory health. One common measure of air pollution is PM2.5, which refers to particles that are 2.5 micrometers or smaller in diameter. According to the EPA, exposure to these particles has a myriad of adverse effect including worsening asthma symptoms. Based on this information, I expected asthma to be more common in states with higher levels of PM2.5.
+
+To answer this question, I combined two datasets from 2022. Each observation in the combined dataset represents one state.
+
+```{r}
+knitr::kable(data.frame(Dataset = c("EPA AirData: 2022 annual concentration by monitor", "CDC BRFSS: 2022 adult current asthma prevalence"), Role = c("State, county, site, monitor, year, standard, completeness, and annual PM2.5 (micrograms per cubic meter).", "State abbreviation, survey-weighted prevalence (%), standard error and estimated count.")), format = "pipe")
+
+```
+
+The CDC's Behavioral Risk Factor Surveillance System (BRFSS) is a telephone survey of adults aged 18 and older. Current asthma is based on respondents reporting a previous diagnosis and the respondent still having asthma. The percentages account for survey weights and estimate how common asthma is, instead how many people were newly diagnosed. The EPA collects pollution measurements at outdoor monitoring sites. I averaged the eligible sites within each state so that the pollution data could be compared with the asthma data. This average describes monitored air quality, but it does not fully reflect how much pollution the average resident is exposed to.
+
+
+\newpage
+
+## Data cleaning and combination
+
+The EPA file contains `r format(nrow(epa), big.mark=",")` rows and `r ncol(epa)` columns. This files also included several pollutants and reporting standards. Since the file includes several pollutants and reporting standards, I narrowed it down to PM2.5 (parameter code 88101) under the 2012 annual standard. I kept complete annual summaries with the labels "No Events" or "Events Included" so that pollution from exceptional events was not excluded.
+
+```{r}
+knitr::kable(data.frame(`EPA preparation step` = c("Original annual concentration file", "PM2.5 parameter 88101", "PM25 Annual 2012 standard", "Records from the 50 states", "All measured events included", "Complete annual summaries", "Distinct monitoring sites", "State-level pollution summaries"), `Rows remaining` = audit$rows[1:8], check.names = FALSE), format = "pipe")
+
+```
+
+I checked the retained measurements for missing/negative values, inconsistent units, duplicate monitor keys. There were no missing or negative values and no duplicate monitor keys. Some sites had multiple instruments, so I averaged the monitor-level annual concentrations within each site. I then calculated an equally weighted mean across sites in each state. This way, locations with more monitoring equipment did not have a greater effect on the state average.
+
+The CDC file contains 52 rows and six column: the 50 states, the District of Columbia and the national total. I kept only the states, converted abbreviations to full state names, and attached the year 2022. There were no missing prevalence values or repeated state keys in the selected data. All prevalence estimates were within 0–100%.
+
+### Joining the two datasets
+
+Both prepared tables had 50 unique state-year keys.
+
+```{r}
+#| eval: false
+#| echo: true
+
+states <- merge(a, b, by = c("state", "year"), all = TRUE)
+```
+
+The join returned 50 observations, with zero unmatched states or missing values in the analysis variables. All eligible states were kept, including states with relatively few monitoring sites. The number of sites per state is saved in the joined dataset as an indicator of monitoring coverage.
+
+\newpage
+
+## Exploratory data analysis
+
+```{r}
+descriptive <- rbind(summ(states$pm25), summ(states$asthma))
+rownames(descriptive) <- c("PM2.5 (µg/m³)", "Asthma prevalence (%)")
+colnames(descriptive) <- c("Minimum", "Median", "Mean", "SD", "Maximum")
+knitr::kable(descriptive, digits = 2, format = "pipe")
+
+```
+
+![Distributions of the state-level monitor mean and adult asthma prevalence.](results/distributions.png){width=95%}
+
+State-level PM2.5 means ranged from `r f(lo_pm$pm25)` µg/m³ in `r lo_pm$state` to `r f(hi_pm$pm25)` µg/m³ in `r hi_pm$state`. Adult asthma prevalence ranged from `r f(lo_a$asthma,1)`% in `r lo_a$state` to `r f(hi_a$asthma,1)`% in `r hi_a$state`. Both measurements vary across the country. However, looking at their distributions separately does not tell us whether the two variables are related.
+
+![Each point is one state. The solid line is the fitted simple linear regression.](results/relationship.png){width=88%}
+
+The scatterplot does not show the upward trend I expected. Instead, the points are widely spread out, with a slight downward trend. For example, Rhode Island has one of the lower PM2.5 means (`r f(states$pm25[states$state == "Rhode Island"])` µg/m³) but the highest estimated asthma prevalence. Texas has a higher PM2.5 mean (`r f(states$pm25[states$state == "Texas"])` µg/m³) but the lowest prevalence. These differences suggest that pollution alone may not explain why asthma is more common in some states than others. I used linear regression to get a better idea of the strength of this relationship.
+
+\newpage
+
+## Regression modeling
+
+I used simple linear regression to examine the relationship between annual mean PM2.5 and adult asthma prevalence. The response is the percentage of adults with current asthma, while the predictor is the state mean of annual PM2.5 concentrations across eligible monitoring sites. Since I am comparing states rather than individuals, each state contributes equally to the model.
+
+The fitted regression equation is:
+
+$$
+\widehat{\text{Asthma prevalence}} = 11.380 - 0.123(\text{PM2.5})
+$$
+
+```{r}
+
+metrics <- data.frame(Measure = c("Slope (percentage points per 1 µg/m³)", "Standard error of slope", "95% confidence interval for slope", "Two-sided p-value", "Pearson correlation", "R-squared", "Root mean squared residual (percentage points)"), Result = c(f(cf[2,1],3), f(cf[2,2],3), paste(f(ci,3),collapse=" to "), f(cf[2,4],3), f(r,3), f(r2,4), f(rmse,3)))
+knitr::kable(metrics, format = "pipe")
+
+```
+
+The slope shows that a difference of one microgram per cubic meter in annual PM2.5 is associated with a fitted asthma prevalence approximately 0.123% lower. This result goes against my original expectation, even if the actual difference is small. It would be incorrect to interpret it as evidence that pollution prevents asthma. Since the confidence interval includes zero and the p-value is above 0.05, there is not enough statistical evidence to conclude that a linear relationship exists under the model assumptions. A positive relationship is still possible because positive slopes are also included in the interval. The intercept refers to zero PM2.5, which is outside the range of observations and has little practical meaning here.
+
+R-squared is approximately 0.0174, meaning the model accounts for only 1.7%% of the observed differences in asthma prevalence across states. The root mean squared residual is about 1.32 percentage points. This is substantial compared with the observed standard deviation of asthma prevalence. Overall, knowing a state’s average PM2.5 level tells us very little about how common asthma was in that state in 2022. The statistical interval and test are conventional descriptive model calculations.
+
+\newpage
+
+## Model diagnostics and sensitivity
+
+A residual is the observed asthma prevalence minus the value fitted by the regression. I looked at the residuals to see how well the line fits the data and whether any individual state has a large effect on the results.
+
+![Residuals versus fitted values (left); normal Q-Q plot of residuals (right).](results/diagnostics.png){width=100%}
+
+The residual plot shows points on both sides of zero, without an obvious strong curved pattern. There is substantial spread even across the relatively narrow range of fitted values. The Q-Q plot is reasonably close to a straight line, with some tail departures. There is no obvious reason in these plots to replace the straight line with a more complicated model.
+
+### Influential observations
+
+Cook's distance measures how much the fitted regression changes when an observation is removed. The following states have the largest Cook's distances in this model:
+
+```{r}
+influential <- head(states[order(-states$cook), c("state", "pm25", "asthma", "fitted", "cook")], 3)
+colnames(influential) <- c("State", "PM2.5", "Actual %", "Fitted %", "Cook's D")
+knitr::kable(influential, digits = c(0,2,1,2,3), format = "pipe")
+
+```
+
+Hawaii stands out because it has the lowest pollution level of all the states. Its asthma prevalence is also lower than the model predicts. This gives Hawaii some potential to influence the fitted line. I refitted the model without Hawaii as a sensitivity check. The estimated slope changed from `r f(cf[2,1],3)` to `r f(sensitivity[2,1],3)` percentage points per µg/m³, and the two-sided p-value was `r f(sensitivity[2,4],3)`. The relationship remained negative and the conventional test still did not establish a nonzero slope. I decided to keep Hawaii in the final analysis because there was no evidence that its data was incorrect. Even if it is a major outlier, a state should not be removed simply because its results differ from what was expected.
+
+\newpage
+
+## Conclusion
+
+Based on the 2022 data, there was not enough evidence to conclude that asthma was more common in states with higher PM2.5 levels. Although I expected a positive relationship, the results showed a weak negative relationship that was not statistically significant. The regression explains only 1.7% of the variation in state prevalence. For this report, it is important to understand what this result means. The study compares state averages and the percentage of adults who already have asthma. It does not measure individual exposure, new asthma diagnoses, or changes in symptoms. Therefore, these findings do not contradict the EPA’s evidence that particle pollution can harm a person's respiratory health.
+
+##Limitations 
+
+One limitation of the study is that monitoring sites are not evenly distributed. The number of eligible sites ranged from sites ranged from 2 to 104 per state. Another limitation is that asthma may be related to exposure over several years, while this study only looks at pollution levels in 2022. There are also other potential factors like smoking, age, occupational exposures, housing conditions, and access to a diagnosis and care. These factors were not included in the model. Neighboring states may also share similar conditions, which would make the independence assumption questionable. The results describe associations between states and cannot establish the effect of pollution on individual people. If this study were expanded, I would include several years of pollution data. I would additionally account for where people live and consider other factors that may help explain differences in asthma prevalence.
+
+
+[1] U.S. Environmental Protection Agency. *AirData: Annual Concentration by Monitor, 2022*. [Download page](https://aqs.epa.gov/aqsweb/airdata/download_files.html); [original ZIP](https://aqs.epa.gov/aqsweb/airdata/annual_conc_by_monitor_2022.zip).
+
+[2] Centers for Disease Control and Prevention. *2022 BRFSS Adult Current Asthma Prevalence by State or Territory*. [Data and technical notes](https://www.cdc.gov/asthma-data/brfss-prevalence/2022-adult-current-prevalence-state-territory.html); [original CSV](https://www.cdc.gov/asthma-data/brfss-prevalence/2022BRFSSAdultCurrentAsthmaPrevalence_1.csv).
+
+[3] U.S. EPA. *Particle Pollution and Respiratory Effects*. [Background information](https://www.epa.gov/pmcourse/particle-pollution-and-respiratory-effects).
+
